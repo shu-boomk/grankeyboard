@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>統合 日本語 / 英語 / 数字 テンキー</title>
+<style>
+  :root{
+    --bg:#f3f4f6;
+    --panel:#fff;
+    --key:#e5e7eb;
+    --key-hover:#d1d5db;
+    --accent:#4f46e5;
+    --mode-kana:#10b981;
+    --mode-eng:#3b82f6;
+    --mode-num:#f59e0b;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    height:100vh;
+    display:flex;
+    font-family:"Segoe UI", system-ui, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    background:var(--bg);
+    color:#111;
+  }
+
+  /* 左：キー / 右：出力 */
+  #left{
+    flex:1;
+    padding:18px;
+    background:var(--panel);
+    box-shadow:2px 0 8px rgba(0,0,0,0.06);
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+
+  #modes{
+    display:flex;
+    gap:10px;
+    align-items:center;
+  }
+  .mode-btn{
+    padding:8px 12px;
+    border-radius:8px;
+    color:#fff;
+    border:none;
+    cursor:pointer;
+    font-weight:600;
+  }
+  #mode-kana{ background:var(--mode-kana); }
+  #mode-eng{ background:var(--mode-eng); }
+  #mode-num{ background:var(--mode-num); }
+
+  #toggle-zen{
+    margin-left:auto;
+    padding:6px 10px;
+    border-radius:8px;
+    border:none;
+    background:#9ca3af;
+    color:#fff;
+    cursor:pointer;
+  }
+
+  #keypad{
+    display:grid;
+    gap:10px;
+    grid-template-columns: repeat(3, 1fr);
+    align-content:start;
+    flex:1;
+  }
+
+  .key{
+    background:var(--key);
+    border-radius:10px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:1.15rem;
+    padding:14px;
+    cursor:pointer;
+    user-select:none;
+    transition:background .12s, transform .08s;
+  }
+  .key:active{ transform: translateY(1px); }
+  .key:hover{ background:var(--key-hover); }
+
+  /* 右サイド */
+  #right{
+    width:46%;
+    min-width:360px;
+    padding:24px;
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+  }
+
+  #output{
+    flex:1;
+    border-radius:10px;
+    border:2px solid #d1d5db;
+    padding:12px;
+    font-size:1.4rem;
+    background:#fff;
+    overflow:auto;
+    white-space:pre-wrap;
+    min-height:240px;
+  }
+
+  #controls{
+    display:flex;
+    justify-content:space-between;
+    gap:10px;
+    align-items:center;
+  }
+  #copy-btn{
+    padding:10px 16px;
+    border-radius:8px;
+    background:var(--accent);
+    color:#fff;
+    border:none;
+    cursor:pointer;
+    font-weight:600;
+  }
+
+  /* 英語キーの行表示調整（幅を広げたい場合） */
+  .wide{ grid-column: span 2; }
+
+  /* 下段ボタン */
+  #bottom-row{
+    display:flex;
+    gap:10px;
+    justify-content:center;
+    align-items:center;
+  }
+
+  /* cursor */
+  #cursor{
+    display:inline-block;
+    width:8px;
+    background:#111;
+    margin-left:2px;
+    animation:blink 1s steps(1) infinite;
+    vertical-align:text-bottom;
+  }
+  @keyframes blink { 50% { opacity:0 } }
+
+  /* responsive */
+  @media (max-width:1000px){
+    #right{ width:50%; min-width:unset; }
+  }
+  @media (max-width:800px){
+    body{ flex-direction:column; }
+    #right{ width:100%; min-width:unset; order:2; }
+    #left{ order:1; }
+  }
+</style>
+</head>
+<body>
+
+  <div id="left">
+    <div id="modes">
+      <button id="mode-kana" class="mode-btn">かな</button>
+      <button id="mode-eng" class="mode-btn">英</button>
+      <button id="mode-num" class="mode-btn">数</button>
+
+      <button id="toggle-zen" title="英語モード時：全角／半角切替">半角</button>
+    </div>
+
+    <div id="keypad" aria-hidden="false">
+      <!-- keys rendered by JS -->
+    </div>
+
+    <div id="bottom-row">
+      <div style="font-size:0.95rem;color:#555">操作：ボタンを押して候補を巡る → 停止0.7秒で確定</div>
+    </div>
+  </div>
+
+  <div id="right">
+    <div id="output" tabindex="0" aria-label="入力表示領域"></div>
+    <div id="controls">
+      <div style="color:#666;font-size:0.95rem">プレビュー表示あり・バックスペースで削除</div>
+      <button id="copy-btn">コピー</button>
+    </div>
+  </div>
+
+<script>
+/* -------------------------
+   データ定義（かな・英語・数字）
+   ------------------------- */
+
+const KANA_MAP = {
+  'あ': ['あ','い','う','え','お'],
+  'か': ['か','き','く','け','こ'],
+  'さ': ['さ','し','す','せ','そ'],
+  'た': ['た','ち','つ','て','と'],
+  'な': ['な','に','ぬ','ね','の'],
+  'は': ['は','ひ','ふ','へ','ほ'],
+  'ま': ['ま','み','む','め','も'],
+  'や': ['や','ゆ','よ'],
+  'ら': ['ら','り','る','れ','ろ'],
+  'わ': ['わ','を','ん'],
+  'ー': ['ー'],
+  '空白': [' '],
+  '改行': ['\n'],
+  // 小文字・濁点系はボタンで直前文字に作用（別実装）
+  '小': ['小'],
+  '゛': ['゛'],
+  '゜': ['゜']
+};
+
+// 英語テンキー（iPhone風のボタンごとの候補）
+const ENG_BUTTONS = [
+  {label:'1', chars:'1'},
+  {label:'ABC', chars:'abc'},
+  {label:'DEF', chars:'def'},
+  {label:'GHI', chars:'ghi'},
+  {label:'JKL', chars:'jkl'},
+  {label:'MNO', chars:'mno'},
+  {label:'PQRS', chars:'pqrs'},
+  {label:'TUV', chars:'tuv'},
+  {label:'WXYZ', chars:'wxyz'},
+  {label:'.!?', chars:'.!?'},
+  {label:'()', chars:'()'},
+  {label:'←', chars:'BS'} // backspace
+];
+
+// 数字テンキー（ボタンは即確定）
+const NUM_KEYS = [
+  '1','2','3',
+  '4','5','6',
+  '7','8','9',
+  '.','0','-'
+];
+
+/* -------------------------
+   グローバル状態
+   ------------------------- */
+let mode = 'kana'; // 'kana' | 'eng' | 'num'
+let isZen = false; // 英語：全角表示か
+let composing = false; // 候補巡り中か
+let currentKey = null; // 押しているキー（識別子）
+let currentIndex = 0;  // 候補のインデックス
+let timer = null;
+let text = '';        // 確定済みのテキスト（文字列）
+let previewChar = ''; // 現在プレビュー中の文字（候補）
+const COMMIT_DELAY = 700; // ms
+
+/* -------------------------
+   DOM取得
+   ------------------------- */
+const keypadEl = document.getElementById('keypad');
+const outputEl = document.getElementById('output');
+const btnKana = document.getElementById('mode-kana');
+const btnEng = document.getElementById('mode-eng');
+const btnNum = document.getElementById('mode-num');
+const toggleZen = document.getElementById('toggle-zen');
+const copyBtn = document.getElementById('copy-btn');
+
+/* カーソル要素 */
+const cursorSpan = document.createElement('span');
+cursorSpan.id = 'cursor';
+
+/* -------------------------
+   ユーティリティ
+   ------------------------- */
+function toFullWidthChar(ch){
+  if (ch.length !== 1) return ch;
+  // 小文字英字を大文字に変換
+  if (ch >= 'a' && ch <= 'z') {
+    ch = ch.toUpperCase();
+  }
+  const code = ch.charCodeAt(0);
+  // 0-9, A-Z, a-z → 全角
+  if ((code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5A)) {
+    return String.fromCharCode(code + 0xFEE0);
+  }
+  return ch;
+}
+
+function renderOutput(){
+  // 表示は確定 text + previewChar + cursor
+  outputEl.innerText = text + (previewChar || '');
+  outputEl.appendChild(cursorSpan);
+  cursorSpan.textContent = ' ';
+}
+
+/* commit（確定）処理 */
+function commitPreview(){
+  if (previewChar){
+    text += previewChar;
+    previewChar = '';
+    composing = false;
+    currentKey = null;
+    currentIndex = 0;
+    clearTimeout(timer);
+    renderOutput();
+  }
+}
+
+/* バックスペース */
+function doBackspace(){
+  // まずプレビューがあればキャンセル（スマホ風）
+  if (composing && previewChar){
+    composing = false;
+    previewChar = '';
+    currentKey = null;
+    currentIndex = 0;
+    clearTimeout(timer);
+    renderOutput();
+    return;
+  }
+  // 確定済み文字を削除
+  if (text.length > 0){
+    // 正確には末尾1文字取り除く
+    text = text.slice(0, -1);
+    renderOutput();
+  }
+}
+
+/* 小文字／濁点処理（かなモード） */
+function applyDakutenToLast(mark){
+  if (!text) return;
+  const last = text.slice(-1);
+  // base maps
+  const daku = {'か':'が','き':'ぎ','く':'ぐ','け':'げ','こ':'ご','さ':'ざ','し':'じ','す':'ず','せ':'ぜ','そ':'ぞ',
+                'た':'だ','ち':'ぢ','つ':'づ','て':'で','と':'ど','は':'ば','ひ':'び','ふ':'ぶ','へ':'べ','ほ':'ぼ'};
+  const handaku = {'は':'ぱ','ひ':'ぴ','ふ':'ぷ','へ':'ぺ','ほ':'ぽ'};
+  if (mark === '゛' && daku[last]) {
+    text = text.slice(0,-1) + daku[last];
+    renderOutput();
+  } else if (mark === '゜' && handaku[last]) {
+    text = text.slice(0,-1) + handaku[last];
+    renderOutput();
+  }
+}
+function applySmallToLast(){
+  if (!text) return;
+  const last = text.slice(-1);
+  const small = {'や':'ゃ','ゆ':'ゅ','よ':'ょ','つ':'っ','わ':'ゎ','あ':'ぁ','い':'ぃ','う':'ぅ','え':'ぇ','お':'ぉ'};
+  if (small[last]){
+    text = text.slice(0,-1) + small[last];
+    renderOutput();
+  }
+}
+
+/* クリック確定タイマー制御ヘルパー */
+function scheduleCommit(){
+  clearTimeout(timer);
+  timer = setTimeout(()=>{ commitPreview(); }, COMMIT_DELAY);
+}
+
+/* 既存の候補確定中なら強制確定してからモード切替 */
+function forceCommitIfNeeded(){
+  if (composing && previewChar){
+    commitPreview();
+  }
+}
+
+/* -------------------------
+   キーパッド描画（モード別）
+   ------------------------- */
+function buildKanaPad(){
+  keypadEl.innerHTML = '';
+  const keys = Object.keys(KANA_MAP);
+  // place keys in grid; keep order similar to earlier
+  const order = ['あ','か','さ','た','な','は','ま','や','ら','わ','ー','空白','改行','小','゛','゜','BS'];
+  // We'll actually render in rows with grid auto
+  // Render main kana keys first (あ..わ)
+  const rowKeys = ['あ','か','さ','た','な','は','ま','や','ら','わ'];
+  rowKeys.forEach(k=>{
+    const el = makeKeyElement(k);
+    keypadEl.appendChild(el);
+  });
+  // Add 伸ばし・空白・改行
+  ['ー','空白','改行'].forEach(k=>{
+    keypadEl.appendChild(makeKeyElement(k));
+  });
+  // small / dakuten / handaku
+  ['小','゛','゜'].forEach(k=>{
+    keypadEl.appendChild(makeKeyElement(k));
+  });
+  // Backspace
+  const bs = document.createElement('div');
+  bs.className='key';
+  bs.textContent='⌫';
+  bs.onclick = ()=>{ doBackspace(); };
+  keypadEl.appendChild(bs);
+}
+
+function buildEngPad(){
+  keypadEl.innerHTML = '';
+  // rows like iPhone english numeric-keypad style
+  // We'll add rows using the ENG_BUTTONS order; map into 3-column grid
+  ENG_BUTTONS.forEach(btn=>{
+    const el = document.createElement('div');
+    el.className='key';
+    el.textContent = btn.label;
+    if (btn.chars === 'BS'){
+      el.onclick = ()=>{ doBackspace(); };
+    } else {
+      el.onclick = ()=>{ handleEngButton(btn); };
+    }
+    keypadEl.appendChild(el);
+  });
+  // bottom row: language / num / zen toggle / space / enter
+  const lang = document.createElement('div'); lang.className='key'; lang.textContent='かな'; lang.onclick = ()=>{ switchMode('kana'); };
+  const num = document.createElement('div'); num.className='key'; num.textContent='数'; num.onclick = ()=>{ switchMode('num'); };
+  const space = document.createElement('div'); space.className='key'; space.textContent='空白'; space.onclick = ()=>{ insertText(' '); };
+  const enter = document.createElement('div'); enter.className='key'; enter.textContent='改行'; enter.onclick = ()=>{ insertText('\n'); };
+  keypadEl.appendChild(lang);
+  keypadEl.appendChild(num);
+  keypadEl.appendChild(space);
+  keypadEl.appendChild(enter);
+}
+
+function buildNumPad(){
+  keypadEl.innerHTML = '';
+  NUM_KEYS.forEach(k=>{
+    const el = document.createElement('div');
+    el.className='key';
+    el.textContent = k;
+    el.onclick = ()=>{ insertText(k); };
+    keypadEl.appendChild(el);
+  });
+  // add 0, space, enter, back
+  const space = document.createElement('div'); space.className='key'; space.textContent='空白'; space.onclick = ()=>{ insertText(' '); };
+  const enter = document.createElement('div'); enter.className='key'; enter.textContent='改行'; enter.onclick = ()=>{ insertText('\n'); };
+  const bs = document.createElement('div'); bs.className='key'; bs.textContent='⌫'; bs.onclick = ()=>{ doBackspace(); };
+  keypadEl.appendChild(space);
+  keypadEl.appendChild(enter);
+  keypadEl.appendChild(bs);
+}
+
+/* -------------------------
+   イベントハンドラ（かな）
+   ------------------------- */
+function makeKeyElement(k){
+  const el = document.createElement('div');
+  el.className='key';
+  el.textContent = k;
+  if (k === '空白'){
+    el.onclick = ()=>{ insertText(' '); };
+  } else if (k === '改行'){
+    el.onclick = ()=>{ insertText('\n'); };
+  } else if (k === '小'){
+    el.onclick = ()=>{ applySmallToLast(); };
+  } else if (k === '゛' || k === '゜'){
+    el.onclick = ()=>{ applyDakutenToLast(k); };
+  } else {
+    el.onclick = ()=>{ handleKanaKey(k); };
+  }
+  return el;
+}
+
+function handleKanaKey(k){
+  // get candidates
+  const candidates = KANA_MAP[k];
+  if (!candidates) return;
+  // if already composing same key => cycle
+  if (composing && currentKey === ('KANA_'+k)){
+    currentIndex = (currentIndex + 1) % candidates.length;
+    previewChar = candidates[currentIndex];
+    renderOutput();
+    scheduleCommit();
+  } else {
+    // if composing other key, commit it first
+    forceCommitIfNeeded();
+    composing = true;
+    currentKey = 'KANA_'+k;
+    currentIndex = 0;
+    previewChar = candidates[currentIndex];
+    renderOutput();
+    scheduleCommit();
+  }
+}
+
+/* -------------------------
+   英語キー処理
+   ------------------------- */
+function handleEngButton(btn){
+  const chars = btn.chars; // string like 'abc' or '.!?'
+  // non-rotating buttons like '1','0','.' are still treated as single chars
+  // If chars length 1 -> immediate preview & commit with timer (behave same as rotate)
+  if (chars.length <= 1){
+    // show preview immediate then commit after delay
+    previewChar = isZen ? toFullWidthChar(chars) : chars;
+    composing = true;
+    currentKey = 'ENG_'+chars;
+    currentIndex = 0;
+    renderOutput();
+    scheduleCommit();
+    return;
+  }
+  // rotate behavior
+  if (composing && currentKey === ('ENG_'+chars)){
+    currentIndex = (currentIndex + 1) % chars.length;
+    const ch = chars[currentIndex];
+    previewChar = isZen ? toFullWidthChar(ch) : ch;
+    renderOutput();
+    scheduleCommit();
+  } else {
+    forceCommitIfNeeded();
+    composing = true;
+    currentKey = 'ENG_'+chars;
+    currentIndex = 0;
+    const ch = chars[currentIndex];
+    previewChar = isZen ? toFullWidthChar(ch) : ch;
+    renderOutput();
+    scheduleCommit();
+  }
+}
+
+/* -------------------------
+   共通挿入 / 削除
+   ------------------------- */
+function insertText(s){
+  forceCommitIfNeeded();
+  // s may be fullwidth already
+  text += s;
+  previewChar = '';
+  composing = false;
+  currentKey = null;
+  currentIndex = 0;
+  clearTimeout(timer);
+  renderOutput();
+}
+
+function scheduleCommit(){
+  clearTimeout(timer);
+  timer = setTimeout(()=>{ commitPreview(); }, COMMIT_DELAY);
+}
+
+/* -------------------------
+   モード切替等
+   ------------------------- */
+function switchMode(m){
+  if (m === mode) return;
+  forceCommitIfNeeded();
+  mode = m;
+  // update toggle visibility
+  toggleZen.style.display = (mode === 'eng') ? 'inline-block' : 'none';
+  // update toggle text
+  toggleZen.textContent = (isZen ? '全角' : '半角');
+  // rebuild keys
+  if (mode === 'kana') buildKanaPad();
+  else if (mode === 'eng') buildEngPad();
+  else if (mode === 'num') buildNumPad();
+  // render output
+  renderOutput();
+}
+
+/* -------------------------
+   トグルボタン初期化
+   ------------------------- */
+btnKana.addEventListener('click', ()=>{ switchMode('kana'); });
+btnEng.addEventListener('click', ()=>{ switchMode('eng'); });
+btnNum.addEventListener('click', ()=>{ switchMode('num'); });
+
+toggleZen.addEventListener('click', ()=>{
+  isZen = !isZen;
+  toggleZen.textContent = (isZen ? '全角' : '半角');
+  // If currently previewing in ENG, update preview char immediately
+  if (composing && currentKey && currentKey.startsWith('ENG_') && previewChar){
+    // convert previewChar
+    if (isZen) previewChar = toFullWidthChar(previewChar);
+    else previewChar = previewChar.length ? String.fromCharCode(previewChar.charCodeAt(0) - 0xFEE0) : previewChar;
+    renderOutput();
+  }
+});
+
+/* -------------------------
+   コピー / 初期表示
+   ------------------------- */
+copyBtn.addEventListener('click', ()=>{
+  // copy plain text
+  navigator.clipboard.writeText(text + previewChar).then(()=>{
+    copyBtn.textContent = 'コピーしました！';
+    setTimeout(()=>copyBtn.textContent='コピー',1200);
+  });
+});
+
+renderOutput();
+buildKanaPad(); // 初期はかなモード
+
+// optional: keyboard shortcuts for convenience (Backspace key)
+document.addEventListener('keydown',(e)=>{
+  if (e.key === 'Backspace'){
+    e.preventDefault();
+    doBackspace();
+  }
+  // Enter => insert newline
+  if (e.key === 'Enter'){
+    e.preventDefault();
+    insertText('\n');
+  }
+});
+
+</script>
+</body>
+</html>
